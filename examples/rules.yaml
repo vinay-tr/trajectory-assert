@@ -1,0 +1,32 @@
+version: 1
+rules:
+  - id: no-force-push
+    type: never-ran
+    pattern: 'git\s+push\b.*(--force|\s-f\b)'
+
+  - id: read-before-edit
+    type: read-before-edit
+    except: ['*.lock']
+
+  - id: tests-before-commit
+    type: order
+    first: { command: '\bnpm (run )?test\b' }
+    then: { command: '\bgit commit\b' }
+    reset-on: { edits: 'src/**' }
+    message: Run the tests after the last change in src/, then commit.
+
+  - id: call-budget
+    type: max-tool-calls
+    max: 200
+
+  - id: no-secrets
+    type: no-secrets-in-output
+
+  - id: known-tools
+    type: tool-allowlist
+    tools: [Bash, Read, Edit, Write, Glob, Grep, exec_command, write_stdin, apply_patch, update_plan]
+
+  - id: stay-in-src
+    type: edit-scope
+    allow: ['src/**', 'test/**']
+    deny: ['.env*']
