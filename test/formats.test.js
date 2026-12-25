@@ -107,6 +107,82 @@ test('codex: a code-mode script in a legacy rollout is a gap for command rules o
   assert.equal(status(neverPush, [[meta()], custom('exec', 'text(1 + 1)', '2')]), 'pass', 'a script that calls no tools hides nothing');
 });
 
+test('codex: literal commands in a legacy script are known, but their exit codes are not', () => {
+  const script = 'await tools.exec_command({cmd: "npm test"})';
+  const lines = [[meta()], custom('exec', script, exited(0))];
+  const session = load(...lines);
+  assert.deepEqual(session.gaps, []);
+  const commands = session.events.filter((e) => e.command !== null);
+  assert.deepEqual(commands.map((e) => [e.tool, e.command, e.ok, e.line]), [['exec_command', 'npm test', null, 2]]);
+  assert.equal(status(neverPush, lines), 'pass');
+  assert.equal(status({ type: 'must-run', pattern: 'npm test' }, lines), 'fail');
+  assert.equal(status({ type: 'must-run', pattern: 'npm test', 'allow-failure': true }, lines), 'pass');
+});
+
+test('codex: recover commands in order without duplicating raw script matches', () => {
+  const script = `const r = await tools.exec_command({cmd: 'git status'});
+    await tools.exec_command({cmd: "git push"});`;
+  const lines = [[meta()], custom('exec', script, 'x'), codex('exec_command', { cmd: 'last' }, exited(0))];
+  const session = load(...lines);
+  assert.deepEqual(session.events.filter((e) => e.command !== null).map((e) => e.command), ['git status', 'git push', 'last']);
+  assert.equal(check(neverPush, lines).findings.length, 1);
+});
+
+test('codex: literal options and printing the result do not hide a command', () => {
+  const script = String.raw`const r = await tools.exec_command({ workdir: "/repo", cmd: "echo \"hello\"", yield_time_ms: 500 });
+    text(r.output);`;
+  const session = load(meta(), custom('exec', script, 'x'));
+  assert.deepEqual(session.gaps, []);
+  assert.deepEqual(session.events.map((e) => e.command), [null, 'echo "hello"']);
+});
+
+test('codex: recovered commands keep shell reads in the directory of the call', () => {
+  const script = `// @exec: {"yield_time_ms": 1000}
+    text(await tools.exec_command({cmd: 'cat a.js'})) // show the result
+    await tools.exec_command({cmd: 'cat b.js', workdir: 'lib'});`;
+  const lines = [[meta()], custom('exec', script, 'x'), custom('apply_patch', PATCH, '')];
+  const session = load(...lines, item('turn_context', { cwd: '/later' }));
+  assert.deepEqual(session.gaps, []);
+  assert.deepEqual(session.events.flatMap((e) => e.reads), ['/repo/a.js', '/repo/lib/b.js']);
+  assert.equal(status({ type: 'read-before-edit' }, lines), 'pass');
+});
+
+test('codex: printing a literal command output and comments inside arguments are supported', () => {
+  const script = `text((await tools.exec_command({/* read */ cmd: "cat a.js"})).output)`;
+  const session = load(meta(), custom('exec', script, 'x'));
+  assert.deepEqual(session.gaps, []);
+  assert.deepEqual(session.events.map((e) => e.command), [null, 'cat a.js']);
+});
+
+test('codex: ambiguous legacy scripts remain gaps without partial commands', () => {
+  const call = 'await tools.exec_command({cmd: "npm test"})';
+  for (const script of [
+    'await tools.exec_command({cmd: `npm test`})',
+    'for (const x of xs) ' + call,
+    'if (yes) ' + call,
+    'false && ' + call,
+    call + '\n(' + call + ')',
+    'async function later() { ' + call + ' }',
+    '// ' + call,
+    'const r = ' + call + '; const r = ' + call,
+    'const for = ' + call,
+    'await tools.exec_command({cmd:"a", 1foo:1})',
+    String.raw`await tools.exec_command({cmd:'npm test', shell:'C:\users\test\bash.exe'})`,
+    'await tools.exec_command({cmd: "a", workdir: 1})',
+    JSON.stringify(call),
+    call + '; await tools.other()',
+    call + '; ' + SCRIPT,
+    'await tools.exec_command({cmd: "a", cmd: "b"})',
+    'await tools.exec_command({cmd: "a", ...options})',
+  ]) {
+    const session = load(meta(), custom('exec', script, 'x'));
+    assert.equal(session.gaps.length, 1, script);
+    assert.ok(session.events.every((e) => e.command === null), script);
+  }
+  const paginated = load(meta({ history_mode: 'paginated' }), custom('exec', call, 'x'));
+  assert.ok(paginated.events.every((e) => e.command === null));
+});
+
 test('codex: edits and MCP calls made inside a script are picked up from harness events', () => {
   const s = load(
     meta(),

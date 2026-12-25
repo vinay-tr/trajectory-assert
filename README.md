@@ -124,7 +124,7 @@ Agent instructions are requests. The session log is the record of what happened,
 ## Gotchas
 
 - **It checks the log, not the machine.** `bash deploy.sh` is logged as `bash deploy.sh`, whatever the script does. Files changed by shell commands (`sed -i`, `>`) are not seen as edits. This is a check on cooperative agents, not a security boundary.
-- **`????` means the log cannot answer.** Codex can run commands from inside a script ("code mode"), and its default log format keeps the script but not the commands. Missing subagent logs and corrupt lines are treated the same way. These exit 1, because "not found" in an incomplete log is not "did not happen". Pass `--allow-gaps` to accept them.
+- **`????` means the log cannot answer.** Codex can run commands from inside a script ("code mode"), and its default log format keeps the script but not the commands. For a sequence of simple calls like `await tools.exec_command({cmd: "npm test"})`, the checker can recover the commands but cannot tell whether they succeeded. Computed commands, loops and conditions still leave a gap. Missing subagent logs and corrupt lines are treated the same way. These exit 1, because "not found" in an incomplete log is not "did not happen". Pass `--allow-gaps` to accept them.
 - **Regexes see the whole command line.** `git push` also matches `echo "git push"` or a commit message that mentions it. Use anchors such as `(^|&&|;)\s*git push` if that matters.
 - **Pipes hide failures.** `npm test | tail` succeeds when `tail` does, so `order` and `must-run` believe it.
 - **Use single quotes for regexes in YAML.** `"\s"` is an error in double quotes. Only a [subset of YAML](docs/rules.md#yaml-subset) is read, and anything outside it is an error with a line number.

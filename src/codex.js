@@ -15,7 +15,7 @@ export function parseCodex(records, file) {
   const byId = new Map();
   const terminals = new Map(); // unified-exec session id -> the event that started it
   const spawns = [];
-  const scripts = [];
+  const scriptDirs = new Map();
   let meta = null;
   let cwd = null;
 
@@ -40,7 +40,6 @@ export function parseCodex(records, file) {
       if (byId.has(p.call_id)) continue;
       const e = add(modelCall(p, at));
       if (e.tool === 'spawn_agent' || e.tool.endsWith('__spawn_agent')) spawns.push({ line, agent: null });
-      if (e.script !== null) scripts.push(e);
     } else if (p.type === 'local_shell_call') {
       if (byId.has(p.call_id)) continue;
       add(shellEvent({ ...at, id: p.call_id, tool: 'local_shell' }, unwrap(p.action?.command), p.action?.working_directory));
@@ -58,7 +57,7 @@ export function parseCodex(records, file) {
     if (p.type === 'custom_tool_call') {
       const e = makeEvent({ ...base, input: p.input ?? '' });
       if (tool === 'apply_patch') e.edits = patchEdits(e.input, cwd);
-      if (tool === 'exec') e.script = e.input;
+      if (tool === 'exec') { e.script = e.input; scriptDirs.set(e, cwd); }
       return e;
     }
     let args = {};
@@ -77,8 +76,8 @@ export function parseCodex(records, file) {
     return e;
   }
 
-  function shellEvent(base, command, workdir) {
-    const dir = workdir ? resolvePath(cwd, workdir) : cwd;
+  function shellEvent(base, command, workdir, root = cwd) {
+    const dir = workdir ? resolvePath(root, workdir) : root;
     return makeEvent({
       ...base,
       command,
@@ -161,11 +160,92 @@ export function parseCodex(records, file) {
   }
 
   // Paginated rollouts log every command a code-mode script ran. Legacy ones log only the script.
-  const gaps = meta?.history_mode === 'paginated' ? [] : scripts
-    .filter((e) => /tools/i.test(e.script))
-    .map((e) => ({ file, line: e.line, hides: 'commands', reason: 'code-mode script: this rollout does not log the commands it ran' }));
+  const gaps = [];
+  const expanded = meta?.history_mode === 'paginated' ? events : events.flatMap((e) => {
+    if (e.script === null || !/tools/i.test(e.script)) return e;
+    const commands = !e.denied && literalCommands(e.script);
+    if (!commands) {
+      gaps.push({ file, line: e.line, hides: 'commands', reason: 'code-mode script: this rollout does not log the commands it ran' });
+      return e;
+    }
+    // Keep the wrapper for tool rules, without matching the same command twice.
+    const base = { file, line: e.line, ts: e.ts, tool: 'exec_command' };
+    return [{ ...e, script: null }, ...commands.map(({ cmd, workdir }) => shellEvent(base, cmd, workdir, scriptDirs.get(e)))];
+  });
 
-  return { format: 'codex', id: meta?.id ?? null, parentId: meta?.parent_thread_id ?? null, cwd: meta?.cwd ?? cwd, events, gaps, spawns };
+  return { format: 'codex', id: meta?.id ?? null, parentId: meta?.parent_thread_id ?? null, cwd: meta?.cwd ?? cwd, events: expanded, gaps, spawns };
+}
+
+// Consume the entire script. A matching substring could be a comment, a
+// string, or a call that only runs on one path through the program.
+function literalCommands(script) {
+  const commands = [];
+  const results = new Set();
+  let pos = 0;
+  let newline = false;
+  function skipSpace() {
+    const space = /(?:\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/)*/y;
+    space.lastIndex = pos;
+    newline = /[\n\r\u2028\u2029]/.test(space.exec(script)[0]);
+    pos = space.lastIndex;
+  }
+  function take(pattern) {
+    pattern.lastIndex = pos;
+    const match = pattern.exec(script);
+    if (match) { pos = pattern.lastIndex; skipSpace(); }
+    return match;
+  }
+  function commandCall() {
+    take(/await\b/y);
+    if (!take(/tools\.exec_command\s*\(/y) || !take(/\{/y)) return null;
+    const args = new Map();
+    do {
+      const key = take(/(["']?)([a-zA-Z_$][\w$]*)\1/y)?.[2];
+      if (!key || key === '__proto__' || args.has(key) || !take(/:/y)) return null;
+      const literal = take(/"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|0|[1-9]\d*|true|false/y)?.[0];
+      if (!literal) return null;
+      const value = readString(literal);
+      if (value === null && (key === 'cmd' || key === 'workdir' || /^['"]/.test(literal))) return null;
+      args.set(key, value);
+    } while (take(/,/y) && script[pos] !== '}');
+    if (!args.has('cmd') || !take(/\}/y) || !take(/\)/y)) return null;
+    return { cmd: args.get('cmd'), workdir: args.get('workdir') };
+  }
+
+  skipSpace();
+  while (pos < script.length) {
+    const print = take(/text\s*\(\s*([\w$]+)(?:\.output)?\s*\)/y);
+    if (print) {
+      if (!results.has(print[1])) return null;
+    } else {
+      const binding = take(/(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=/y)?.[1];
+      if (binding) {
+        if (RESERVED.has(binding) || results.has(binding)) return null;
+        results.add(binding);
+      }
+      const wrapped = !binding && take(/text\s*\(/y);
+      const grouped = take(/\(/y);
+      const command = commandCall();
+      if (!command || (grouped && !take(/\)(?:\.output)?/y)) || (wrapped && !take(/\)/y))) return null;
+      commands.push(command);
+    }
+    if (!take(/;+/y) && pos < script.length && (!newline || script[pos] === '(')) return null;
+  }
+  return commands.length ? commands : null;
+}
+
+const RESERVED = new Set((
+  'tools text arguments eval await break case catch class const continue debugger default delete do else enum ' +
+  'export extends false finally for function if implements import in instanceof interface let new null package ' +
+  'private protected public return static super switch this throw true try typeof var void while with yield'
+).split(' '));
+
+// Decode common string escapes without evaluating any part of the log.
+function readString(literal) {
+  if (!/^['"]/.test(literal)) return null;
+  const json = literal[0] === '"' ? literal
+    : '"' + literal.slice(1, -1).replace(/\\'|\\.|"/g, (s) => s === "\\'" ? "'" : s === '"' ? '\\"' : s) + '"';
+  try { return JSON.parse(json); } catch { return null; }
 }
 
 /** ["bash", "-lc", "npm test"] -> "npm test" */
