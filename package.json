@@ -1,0 +1,17 @@
+{
+  "name": "trajectory-assert",
+  "version": "1.0.0",
+  "description": "Run YAML/JSON assertion rules over Claude Code and Codex session logs. Deterministic, no LLM, zero dependencies.",
+  "type": "module",
+  "bin": { "trajectory-assert": "bin/trajectory-assert.js" },
+  "exports": "./src/index.js",
+  "files": ["bin", "src", "docs", "examples"],
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=22.15" },
+  "keywords": ["claude-code", "codex", "agents", "testing", "ci", "assertions"],
+  "author": "Vinay Kumar",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/vinay-tr/trajectory-assert.git" },
+  "bugs": "https://github.com/vinay-tr/trajectory-assert/issues",
+  "homepage": "https://github.com/vinay-tr/trajectory-assert#readme"
+}
