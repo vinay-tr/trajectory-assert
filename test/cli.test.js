@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ASSERTIONS } from '../src/assertions.js';
-import { bash, tmp, write } from './helpers.js';
+import { bash, codex, custom, meta, tmp, write } from './helpers.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const run = (args, cwd = root) => spawnSync(process.execPath, [path.join(root, 'bin/trajectory-assert.js'), ...args], { cwd, encoding: 'utf8' });
@@ -59,6 +59,43 @@ test('finds the default rules file and walks directories without loading subagen
   assert.equal(report.sessions.length, 1);
   assert.equal(report.sessions[0].toolCalls, 2);
   assert.equal(report.sessions[0].results[0].status, 'fail');
+});
+
+test('--events --json exports Claude tool calls and redacts their arguments and results', () => {
+  const token = 'npm_' + 'a'.repeat(36);
+  const file = write(bash(`echo\n${token}`, token));
+  const r = run(['--events', '--json', file]);
+  assert.equal(r.status, 0);
+  assert.ok(!r.stdout.includes(token));
+  const report = JSON.parse(r.stdout);
+  assert.equal(report.version, 1);
+  const [{ events, ...session }] = report.sessions;
+  assert.deepEqual(session, { file, format: 'claude', id: 's', gaps: [] });
+  assert.equal(events[0].tool, 'Bash');
+  assert.equal(events[0].command, 'echo\n[npm-token]');
+  assert.equal(events[0].input, JSON.stringify({ command: 'echo\n[npm-token]' }));
+  assert.equal(events[0].output, '[npm-token]');
+  assert.equal(events[0].script, null);
+});
+
+test('--events --json preserves Codex gaps and redacts code-mode scripts', () => {
+  const token = 'npm_' + 'b'.repeat(36);
+  const file = write([
+    meta(),
+    ...custom('exec', `await tools.example("${token}")`, 'ok'),
+    ...codex('write_stdin', { session_id: 7, chars: 'ls' }, 'ok'),
+  ]);
+  const r = run(['--json', '--events', file]);
+  assert.equal(r.status, 0);
+  assert.ok(!r.stdout.includes(token));
+  const [session] = JSON.parse(r.stdout).sessions;
+  assert.equal(session.format, 'codex');
+  assert.equal(session.id, 'thread-1');
+  assert.equal(session.gaps[0].hides, 'commands');
+  assert.equal(session.events[0].script, 'await tools.example("[npm-token]")');
+  assert.equal(session.events[0].command, null);
+  assert.equal(session.events[1].command, 'ls');
+  assert.ok(!('terminal' in session.events[1]));
 });
 
 test('--events, --help and --version', () => {
