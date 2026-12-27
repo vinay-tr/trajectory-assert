@@ -10,6 +10,8 @@
  * @property {{path: string, op: 'create'|'update'|'delete'|'write'}[]} edits
  *                                  `write` means "created or overwritten, the log does not say".
  * @property {string} input         Arguments as text.
+ * @property {string} [repeatInput] Full comparison text when input omits recorded details.
+ * @property {boolean} [polling]    Checked for terminal output without sending input.
  * @property {string} output        What the tool returned to the agent.
  * @property {boolean|null} ok      null when the log does not say.
  * @property {boolean} denied       Refused before it ran.

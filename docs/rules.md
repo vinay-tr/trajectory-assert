@@ -75,6 +75,17 @@ The latest run of `first` is the one that counts. When both are in one shell com
 
 Subagent calls count.
 
+## max-repeats
+
+Limit consecutive calls to the same tool with exactly the same input text. Argument order and any whitespace kept by the parser matter. Results can differ.
+
+- `max` (required): whole number, 0 or more. The first call counts, so `max: 3` flags the fourth call in each run.
+- `tool`: only report runs matching these tool name globs.
+
+A different tool or input starts a new run, even if the tool is outside the filter. Messages, denied calls and Codex `write_stdin` polls with `chars: ""` neither count nor break a run. A gap can hide an intervening call, so the result is inconclusive unless you use `--allow-gaps`.
+
+For Codex local shell calls the rule compares the full action. When only the harness logged a command or patch, it compares the command and working directory or the recorded changes.
+
 ## tool-allowlist
 
 - `tools` (required): globs. Any other tool fails.

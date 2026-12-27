@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bash, check, claude, edit, failed, read, say, status } from './helpers.js';
+import { bash, check, claude, codex, edit, failed, item, read, say, status } from './helpers.js';
 
 const DENIAL = 'Permission to use Bash with command git push has been denied.';
 const denied = (cmd) => bash(cmd, DENIAL, { error: true });
@@ -92,6 +92,56 @@ test('max-tool-calls', () => {
   assert.equal(r.findings[0].line, 5, 'points at the first call over the limit');
   assert.equal(status({ type: 'max-tool-calls', max: 1, tool: 'Read' }, calls), 'pass');
   assert.equal(status({ type: 'max-tool-calls', max: 0, tool: 'Read' }, calls), 'fail');
+});
+
+test('max-repeats counts the first call and reports the first excess call in each run', () => {
+  const rule = { type: 'max-repeats', max: 2 };
+  const calls = [bash('ls'), failed('ls')];
+  assert.equal(status(rule, calls), 'pass');
+  const r = check(rule, [...calls, bash('ls')]);
+  assert.equal(r.status, 'fail');
+  assert.equal(r.findings[0].line, 5);
+  const longer = check(rule, [...calls, bash('ls'), bash('ls'), read('a'), read('a'), read('a')]);
+  assert.deepEqual(longer.findings.map((f) => f.line), [5, 13]);
+});
+
+test('max-repeats compares the tool and full input, even with a tool filter', () => {
+  const rule = { type: 'max-repeats', max: 1 };
+  assert.equal(status(rule, [bash('ls'), claude('Other', { command: 'ls' })]), 'pass');
+  assert.equal(status(rule, [bash('ls'), claude('Bash', { command: 'ls', timeout: 5 })]), 'pass');
+  assert.equal(status(rule, [bash('ls'), say('again'), denied('pwd'), bash('ls')]), 'fail');
+  const filtered = { ...rule, tool: 'Ba*' };
+  assert.equal(status(filtered, [bash('ls'), read('a'), read('a'), bash('ls')]), 'pass');
+  assert.equal(status(filtered, [bash('ls'), bash('ls')]), 'fail');
+});
+
+test('max-repeats skips empty Codex polls without breaking a run', () => {
+  const rule = { type: 'max-repeats', max: 1 };
+  const stdin = (chars) => codex('write_stdin', { session_id: 7, chars });
+  assert.equal(status({ ...rule, max: 0 }, [stdin('')]), 'pass');
+  const poll = item('event_msg', { type: 'item_completed', item: { type: 'DynamicToolCall', id: 'p', tool: 'write_stdin', arguments: { session_id: 7, chars: '' } } });
+  assert.equal(status({ ...rule, max: 0 }, [poll]), 'pass');
+  assert.equal(status(rule, [stdin(' '), stdin(''), stdin(' ')]), 'fail');
+  assert.equal(status(rule, [stdin('a'), stdin('b')]), 'pass');
+  assert.equal(status({ ...rule, max: 0 }, [claude('write_stdin', { chars: '' })]), 'fail');
+});
+
+test('max-repeats distinguishes Codex calls with the same displayed command or no command', () => {
+  const rule = { type: 'max-repeats', max: 1 };
+  const patch = (id, path) => item('event_msg', { type: 'patch_apply_end', call_id: id, changes: { [path]: { type: 'update' } } });
+  const local = (id, dir) => item('response_item', { type: 'local_shell_call', call_id: id, action: { command: ['ls'], working_directory: dir } });
+  const inner = (id, cwd) => item('event_msg', { type: 'item_completed', item: { type: 'CommandExecution', id, command: ['ls'], cwd } });
+  for (const call of [patch, local, inner]) {
+    assert.equal(status(rule, [call('1', '/a'), call('2', '/b')]), 'pass', call.name);
+    assert.equal(status(rule, [call('1', '/a'), call('2', '/a')]), 'fail', call.name);
+  }
+});
+
+test('max-repeats: a gap could hide an intervening call', () => {
+  const rule = { type: 'max-repeats', max: 1 };
+  const lines = [bash('ls'), 'broken line', bash('ls')];
+  assert.equal(status(rule, lines), 'inconclusive');
+  assert.equal(status(rule, lines, { allowGaps: true }), 'fail');
 });
 
 test('tool-allowlist and tool-denylist', () => {

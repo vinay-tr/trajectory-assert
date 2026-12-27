@@ -94,6 +94,29 @@ export const ASSERTIONS = {
     },
   },
 
+  'max-repeats': {
+    options: { max: 'count!', tool: 'globs' },
+    sees: 'all',
+    failsOnMissing: true,
+    check(session, rule) {
+      const findings = [];
+      let previousTool, previousInput;
+      let count = 0;
+      let longest = 0;
+      for (const e of ran(session)) {
+        if (e.polling) continue;
+        const input = e.repeatInput ?? e.input;
+        count = previousTool === e.tool && previousInput === input ? count + 1 : 1;
+        previousTool = e.tool;
+        previousInput = input;
+        if (rule.tool && !matchesName(rule.tool, e.tool)) continue;
+        longest = Math.max(longest, count);
+        if (count === rule.max + 1) findings.push(at(e, `${plural(count, 'call')} in a row with the same input, limit is ${rule.max}`));
+      }
+      return { findings, detail: `longest run: ${longest} of ${rule.max}` };
+    },
+  },
+
   'tool-allowlist': {
     options: { tools: 'globs!' },
     sees: 'all',

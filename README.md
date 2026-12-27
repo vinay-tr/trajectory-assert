@@ -103,6 +103,7 @@ rules:
 | `read-before-edit` | every existing file was read before it was changed |
 | `order` | every "then" action has a successful "first" action before it |
 | `max-tool-calls` | the session stayed within the call budget |
+| `max-repeats` | the same tool with the same input was called at most `max` times in a row |
 | `tool-allowlist` | only listed tools were used |
 | `tool-denylist` | no listed tool was used |
 | `edit-scope` | edits stayed inside, or out of, the given paths |

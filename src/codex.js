@@ -43,7 +43,8 @@ export function parseCodex(records, file) {
       if (e.script !== null) scripts.push(e);
     } else if (p.type === 'local_shell_call') {
       if (byId.has(p.call_id)) continue;
-      add(shellEvent({ ...at, id: p.call_id, tool: 'local_shell' }, unwrap(p.action?.command), p.action?.working_directory));
+      const e = add(shellEvent({ ...at, id: p.call_id, tool: 'local_shell' }, unwrap(p.action?.command), p.action?.working_directory));
+      e.repeatInput = JSON.stringify(p.action);
     } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
       const e = byId.get(p.call_id);
       if (e) modelResult(e, p.output, line);
@@ -72,6 +73,7 @@ export function parseCodex(records, file) {
     if (tool === 'apply_patch') e.edits = patchEdits(String(args.input ?? args.patch ?? ''), cwd);
     if (tool === 'write_stdin') {
       e.terminal = args.session_id;
+      if (args.chars === '') e.polling = true;
       if (args.chars) e.command = String(args.chars); // typed into a live shell
     }
     return e;
@@ -124,11 +126,13 @@ export function parseCodex(records, file) {
     } else if (item?.type === 'McpToolCall') {
       called(item.id, `mcp__${item.server}__${item.tool}`, item.arguments, item.error?.message ?? textOf(item.result?.content), item.status === 'completed', at);
     } else if (item?.type === 'DynamicToolCall') {
-      called(item.id, item.namespace ? `${item.namespace}__${item.tool}` : item.tool, item.arguments, '', null, at);
+      const e = called(item.id, item.namespace ? `${item.namespace}__${item.tool}` : item.tool, item.arguments, '', null, at);
+      if ((!item.namespace || item.namespace === 'functions') && item.tool === 'write_stdin' && item.arguments?.chars === '') e.polling = true;
     } else if (item?.type === 'CommandExecution' && item.source !== 'user_shell') {
       let e = byId.get(item.id);
       if (!e) {
         e = add(shellEvent({ ...at, id: item.id, tool: 'exec_command' }, unwrap(item.command), item.cwd));
+        e.repeatInput = JSON.stringify({ command: item.command, cwd: item.cwd });
         e.output = item.aggregated_output ?? '';
         e.outputLine = at.line;
       }
@@ -142,7 +146,7 @@ export function parseCodex(records, file) {
 
   function patched(id, changes, ok, result, at) {
     const e = byId.get(id) ?? add(makeEvent({
-      ...at, id, tool: 'apply_patch', outputLine: at.line,
+      ...at, id, tool: 'apply_patch', outputLine: at.line, repeatInput: JSON.stringify(changes),
       output: [result.stdout, result.stderr].filter(Boolean).join('\n'),
     }));
     if (ok !== null) e.ok = ok;
@@ -158,6 +162,7 @@ export function parseCodex(records, file) {
   function called(id, tool, args, output, ok, at) {
     const e = byId.get(id) ?? add(makeEvent({ ...at, id, tool, input: JSON.stringify(args ?? {}), output, outputLine: at.line }));
     if (ok !== null) e.ok = ok;
+    return e;
   }
 
   // Paginated rollouts log every command a code-mode script ran. Legacy ones log only the script.
