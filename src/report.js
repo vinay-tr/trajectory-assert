@@ -1,4 +1,4 @@
-import { excerpt } from './redact.js';
+import { excerpt, redact } from './redact.js';
 
 const LABEL = { pass: 'PASS', fail: 'FAIL', inconclusive: '????', warn: 'WARN' };
 const MAX_FINDINGS = 5;
@@ -61,6 +61,43 @@ export function jsonReport(reports) {
       notes: s.notes,
       gaps: s.gaps,
       results,
+    })),
+  }, null, 2)}\n`;
+}
+
+// A JSON escape such as \n can hide the word boundary before a token.
+function redactInput(input) {
+  const masked = redact(input);
+  if (!masked.includes('\\')) return masked;
+  try {
+    let changed = false;
+    const decoded = JSON.parse(masked, (_, value) => {
+      if (typeof value !== 'string') return value;
+      const safe = redact(value);
+      if (safe !== value) changed = true;
+      return safe;
+    });
+    return changed ? JSON.stringify(decoded) : masked;
+  } catch {
+    return masked; // Plain text or incomplete arguments.
+  }
+}
+
+export function jsonEventsReport(sessions) {
+  return `${JSON.stringify({
+    version: 1,
+    sessions: sessions.map(({ file, format, id, gaps, events }) => ({
+      file, format, id, gaps,
+      events: events.map((e) => ({
+        kind: e.kind, tool: e.tool, id: e.id, ts: e.ts,
+        file: e.file, line: e.line, outputLine: e.outputLine,
+        reads: e.reads, edits: e.edits, agent: e.agent,
+        ok: e.ok, denied: e.denied,
+        input: redactInput(e.input),
+        output: redact(e.output),
+        command: e.command === null ? null : redact(e.command),
+        script: e.script === null ? null : redact(e.script),
+      })),
     })),
   }, null, 2)}\n`;
 }

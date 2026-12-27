@@ -4,13 +4,13 @@ import { ASSERTIONS, evaluate } from './assertions.js';
 import { DEFAULT_FILES, loadRules } from './config.js';
 import { InputError } from './errors.js';
 import { findLogs, loadSessions } from './load.js';
-import { eventsReport, isOk, jsonReport, summarize, textReport } from './report.js';
+import { eventsReport, isOk, jsonEventsReport, jsonReport, summarize, textReport } from './report.js';
 
 const HELP = `trajectory-assert: run assertion rules over Claude Code and Codex session logs
 
 Usage:
   trajectory-assert <log.jsonl | directory>... [--rules <file>]
-  trajectory-assert --events <log.jsonl | directory>...
+  trajectory-assert --events [--json] <log.jsonl | directory>...
 
 Options:
   -r, --rules <file>   YAML or JSON rules (default: ${DEFAULT_FILES[0]} in the current directory)
@@ -55,7 +55,10 @@ export function main(argv, stdout = process.stdout, stderr = process.stderr) {
 
     const rules = values.events ? null : loadRules(values.rules);
     const sessions = loadSessions(findLogs(positionals));
-    if (values.events) { stdout.write(eventsReport(sessions)); return 0; }
+    if (values.events) {
+      stdout.write(values.json ? jsonEventsReport(sessions) : eventsReport(sessions));
+      return 0;
+    }
 
     const reports = sessions.map((session) => ({ session, results: evaluate(session, rules, { allowGaps: values['allow-gaps'] }) }));
     stdout.write(values.json ? jsonReport(reports) : textReport(reports));
