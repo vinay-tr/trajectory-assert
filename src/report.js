@@ -1,4 +1,4 @@
-import { excerpt } from './redact.js';
+import { excerpt, redact } from './redact.js';
 
 const LABEL = { pass: 'PASS', fail: 'FAIL', inconclusive: '????', warn: 'WARN' };
 const MAX_FINDINGS = 5;
@@ -45,6 +45,25 @@ export function textReport(reports) {
   if (s.warnings) parts.push(`${s.warnings} warning${s.warnings === 1 ? '' : 's'}`);
   out.push(`${parts.join(', ')} in ${s.sessions} session${s.sessions === 1 ? '' : 's'}`);
   return `${out.join('\n')}\n`;
+}
+
+// GitHub workflow command data and properties have different escaping rules.
+// Escape percent first, then the line breaks, and (for properties) delimiters.
+const escapeData = (value) => redact(value).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+const escapeProperty = (value) => escapeData(value).replace(/:/g, '%3A').replace(/,/g, '%2C');
+
+/** One GitHub Actions annotation for each finding; never attach the session log as a source file. */
+export function githubReport(reports) {
+  const out = [];
+  for (const { results } of reports) {
+    for (const r of results) {
+      const command = r.level === 'warn' ? 'warning' : 'error';
+      for (const f of r.findings) {
+        out.push(`::${command} title=${escapeProperty(r.id)}::${escapeData(f.message)}`);
+      }
+    }
+  }
+  return out.length ? `${out.join('\n')}\n` : '';
 }
 
 export function jsonReport(reports) {

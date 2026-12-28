@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ASSERTIONS } from '../src/assertions.js';
+import { githubReport } from '../src/report.js';
 import { bash, tmp, write } from './helpers.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -24,6 +25,47 @@ test('exit 1 and file:line when a rule fails', () => {
   assert.match(r.stdout, /claude-bad\.jsonl:10 {2}ran a forbidden command {2}git push --force origin main/);
   assert.match(r.stdout, /3 passed, 4 failed/);
   assert.ok(!r.stdout.includes('AKIA'));
+});
+
+test('--github appends one annotation per finding and preserves the text report and exit code', () => {
+  const plain = run([log('claude-bad'), ...RULES]);
+  const result = run([log('claude-bad'), ...RULES, '--github']);
+  assert.equal(result.status, plain.status);
+  assert.ok(result.stdout.startsWith(plain.stdout));
+  const annotations = result.stdout.slice(plain.stdout.length).trim().split('\n');
+  assert.ok(annotations.includes('::error title=no-force-push::ran a forbidden command'));
+  assert.ok(annotations.every((line) => /^::error title=[^,]+::/.test(line)));
+  const json = JSON.parse(run([log('claude-bad'), ...RULES, '--json']).stdout);
+  assert.equal(annotations.length, json.sessions.flatMap((s) => s.results).flatMap((r) => r.findings).length);
+  const good = run([log('claude-good'), ...RULES]);
+  const goodGithub = run([log('claude-good'), ...RULES, '--github']);
+  assert.equal(goodGithub.status, 0);
+  assert.equal(goodGithub.stdout, good.stdout);
+});
+
+test('--github uses warning annotations for level: warn and keeps exit zero', () => {
+  const rules = write([{ version: 1, rules: [{ id: 'warn-ci', type: 'never-ran', pattern: 'npm', level: 'warn' }] }], 'github-warn.json');
+  const result = run([log('claude-good'), '-r', rules, '--github']);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /::warning title=warn-ci::ran a forbidden command\n$/);
+});
+
+test('githubReport escapes data and properties, omits log filenames and redacts known tokens', () => {
+  const token = 'ghp_' + 'a'.repeat(36);
+  const result = githubReport([{ results: [{
+    level: 'error', id: 'name%,file=unsafe:here\r\n',
+    findings: [{ file: 'unsafe.jsonl', message: `line%\r\n::warning::${token}` }],
+  }] }]);
+  assert.equal(result, '::error title=name%25%2Cfile=unsafe%3Ahere%0D%0A::line%25%0D%0A::warning::[github-token]\n');
+});
+
+test('--github is not combined with JSON or events output', () => {
+  for (const option of ['--json', '--events']) {
+    const result = run([log('claude-good'), ...RULES, '--github', option]);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /--github cannot be combined/);
+  }
 });
 
 test('exit 1 when inconclusive, unless gaps are allowed', () => {

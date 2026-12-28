@@ -89,8 +89,10 @@ rules:
 
 ```yaml
 - run: git clone --depth 1 https://github.com/vinay-tr/trajectory-assert.git "$RUNNER_TEMP/ta"
-- run: node "$RUNNER_TEMP/ta/bin/trajectory-assert.js" ~/.claude/projects --rules rules.yaml
+- run: node "$RUNNER_TEMP/ta/bin/trajectory-assert.js" ~/.claude/projects --rules rules.yaml --github
 ```
+
+`--github` appends one GitHub Actions error or warning annotation per finding to the normal text report, without changing the exit code. It cannot be combined with `--json` or `--events`.
 
 `--json` prints the whole report for other tools. `--events` prints what the rules see in a log, which is the quickest way to work out why a rule did or did not match.
 

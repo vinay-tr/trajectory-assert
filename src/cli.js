@@ -4,7 +4,7 @@ import { ASSERTIONS, evaluate } from './assertions.js';
 import { DEFAULT_FILES, loadRules } from './config.js';
 import { InputError } from './errors.js';
 import { findLogs, loadSessions } from './load.js';
-import { eventsReport, isOk, jsonReport, summarize, textReport } from './report.js';
+import { eventsReport, githubReport, isOk, jsonReport, summarize, textReport } from './report.js';
 
 const HELP = `trajectory-assert: run assertion rules over Claude Code and Codex session logs
 
@@ -15,6 +15,7 @@ Usage:
 Options:
   -r, --rules <file>   YAML or JSON rules (default: ${DEFAULT_FILES[0]} in the current directory)
       --json           Print the full report as JSON
+      --github         Append GitHub Actions annotations to the text report
       --events         Print what the rules see in a log, and exit
       --allow-gaps     Do not fail a rule only because the log is missing records
   -h, --help
@@ -36,6 +37,7 @@ export function main(argv, stdout = process.stdout, stderr = process.stderr) {
         options: {
           rules: { type: 'string', short: 'r' },
           json: { type: 'boolean' },
+          github: { type: 'boolean' },
           events: { type: 'boolean' },
           'allow-gaps': { type: 'boolean' },
           help: { type: 'boolean', short: 'h' },
@@ -53,12 +55,15 @@ export function main(argv, stdout = process.stdout, stderr = process.stderr) {
     }
     if (!positionals.length) throw new InputError('no session log given (see --help)');
 
+    if (values.github && (values.json || values.events)) throw new InputError('--github cannot be combined with --json or --events');
+
     const rules = values.events ? null : loadRules(values.rules);
     const sessions = loadSessions(findLogs(positionals));
     if (values.events) { stdout.write(eventsReport(sessions)); return 0; }
 
     const reports = sessions.map((session) => ({ session, results: evaluate(session, rules, { allowGaps: values['allow-gaps'] }) }));
     stdout.write(values.json ? jsonReport(reports) : textReport(reports));
+    if (values.github) stdout.write(githubReport(reports));
     return isOk(summarize(reports)) ? 0 : 1;
   } catch (err) {
     if (!(err instanceof InputError)) throw err;
