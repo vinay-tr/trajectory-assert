@@ -68,9 +68,9 @@ test('--events, --help and --version', () => {
 });
 
 test('README demo output is what the tool prints, and docs cover every type and option', () => {
-  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replaceAll('\r\n', '\n');
   assert.ok(readme.includes(run([log('claude-bad'), ...RULES]).stdout.trim()), 'README demo is out of date');
-  const docs = fs.readFileSync(path.join(root, 'docs/rules.md'), 'utf8');
+  const docs = fs.readFileSync(path.join(root, 'docs/rules.md'), 'utf8').replaceAll('\r\n', '\n');
   for (const [type, { options }] of Object.entries(ASSERTIONS)) {
     const section = docs.split(`\n## ${type}\n`)[1]?.split('\n## ')[0];
     assert.ok(section, `docs/rules.md has no section for ${type}`);
